@@ -116,6 +116,7 @@ export const ITEM_TAP_ACTION_TOGGLE = "toggle";
 
 const SWIPE_START_THRESHOLD = 10;
 const SWIPE_MIN_TRIGGER_DISTANCE = 72;
+const SWIPE_MAX_TRIGGER_DISTANCE = 200;
 const SWIPE_TRIGGER_RATIO = 0.3;
 // Touches starting this close to the screen edge are left to the system/app
 // gestures (sidebar swipe-in, back navigation)
@@ -1390,9 +1391,12 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   }
 
   private _swipeTriggerDistance(swipe: TodoSwipeState): number {
-    return Math.max(
-      SWIPE_MIN_TRIGGER_DISTANCE,
-      swipe.item.clientWidth * SWIPE_TRIGGER_RATIO
+    return Math.min(
+      SWIPE_MAX_TRIGGER_DISTANCE,
+      Math.max(
+        SWIPE_MIN_TRIGGER_DISTANCE,
+        swipe.item.clientWidth * SWIPE_TRIGGER_RATIO
+      )
     );
   }
 
