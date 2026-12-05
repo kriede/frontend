@@ -11971,6 +11971,8 @@
               "swipe_actions_helper": "Swipe an active item to complete it. Swipe a completed item toward the start to delete it, or toward the end to reactivate it.",
               "delete_duplicates": "Delete duplicate items",
               "delete_duplicates_helper": "Adds a menu option to delete items with the same name. Active items are kept.",
+              "hold_to_reorder": "Hold to reorder",
+              "hold_to_reorder_helper": "Hold an item for a second, then drag it to its new position. When off, items are reordered via the menu.",
               "actions": {
                 "edit": "Default (edit item)",
                 "toggle": "Toggle item"

@@ -37,6 +37,7 @@ const cardConfigStruct = assign(
     item_tap_action: optional(string()),
     swipe_actions: optional(boolean()),
     delete_duplicates: optional(boolean()),
+    hold_to_reorder: optional(boolean()),
     due_date_period: optional(object()),
   })
 );
@@ -118,6 +119,7 @@ export class HuiTodoListEditor
             },
             { name: "swipe_actions", selector: { boolean: {} } },
             { name: "delete_duplicates", selector: { boolean: {} } },
+            { name: "hold_to_reorder", selector: { boolean: {} } },
           ],
         },
       ] as const
@@ -195,6 +197,7 @@ export class HuiTodoListEditor
       case "item_tap_action":
       case "swipe_actions":
       case "delete_duplicates":
+      case "hold_to_reorder":
       case "due_date_period":
         return this.hass!.localize(
           `ui.panel.lovelace.editor.card.todo-list.${schema.name}`
@@ -214,6 +217,7 @@ export class HuiTodoListEditor
       case "due_date_period":
       case "swipe_actions":
       case "delete_duplicates":
+      case "hold_to_reorder":
         return this.hass!.localize(
           `ui.panel.lovelace.editor.card.todo-list.${schema.name}_helper`
         );

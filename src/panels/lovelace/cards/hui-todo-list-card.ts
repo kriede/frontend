@@ -6,7 +6,9 @@ import {
   mdiDelete,
   mdiDeleteSweep,
   mdiDotsVertical,
+  mdiDragHorizontalVariant,
   mdiPlus,
+  mdiSort,
 } from "@mdi/js";
 import {
   addDays,
@@ -271,7 +273,10 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
 
   @state() private _items?: TodoItem[];
 
-  private _reordering = false;
+  @state() private _reordering = false;
+
+  // An item is being dragged after holding it (hold_to_reorder)
+  private _dragging = false;
 
   @query("ha-input", true) private _input!: HaInput;
 
@@ -325,7 +330,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     this._unsubItems?.then((unsub) => unsub());
     this._unsubItems = undefined;
     this._clearRefreshTimer();
-    this._reordering = false;
+    this._dragging = false;
     this._resetSwipe();
     this._suppressNextTap = false;
     clearTimeout(this._swipeReleaseTimeout);
@@ -415,6 +420,25 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
             this._filterItems(
               items,
               [TodoItemStatus.NeedsAction],
+              due_date_period
+            ),
+            sort
+          )
+        : []
+  );
+
+  private _getUncheckedAndItemsWithoutStatus = memoizeOne(
+    (
+      items?: TodoItem[],
+      sort?: string | undefined,
+      due_date_period?: TodoDueDatePeriod,
+      _memoTime?: number
+    ): TodoItem[] =>
+      items
+        ? this._sortItems(
+            this._filterItems(
+              items,
+              [null, TodoItemStatus.NeedsAction],
               due_date_period
             ),
             sort
@@ -550,6 +574,11 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   protected updated(changedProps: PropertyValues): void {
     super.updated(changedProps);
     this._movedItemId = undefined;
+    // The sortable keeps the options it was created with; leaving the menu
+    // reorder mode after switching to hold_to_reorder recreates it
+    if (this._reordering && this._config?.hold_to_reorder) {
+      this._reordering = false;
+    }
     if (!this._config || !this._themes) {
       return;
     }
@@ -613,6 +642,17 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
       memoTime
     );
 
+    const reorderableItems = this._reordering
+      ? this._getUncheckedAndItemsWithoutStatus(
+          this._items,
+          this._config.display_order,
+          this._config.due_date_period,
+          memoTime
+        )
+      : undefined;
+
+    const holdToReorder = Boolean(this._config.hold_to_reorder);
+
     return html`
       <ha-card
         .header=${this._config.title}
@@ -650,12 +690,18 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
             : nothing
         }
         <ha-sortable
+          class=${holdToReorder ? "hold-to-reorder" : ""}
+          .handleSelector=${holdToReorder ? undefined : "ha-svg-icon"}
           draggable-selector=".draggable"
-          .disabled=${!this._canReorder(unavailable)}
-          .options=${REORDER_OPTIONS}
+          .disabled=${
+            holdToReorder
+              ? this._reordering || !this._canReorder(unavailable)
+              : !this._reordering
+          }
+          .options=${holdToReorder ? REORDER_OPTIONS : undefined}
           @item-moved=${this._itemMoved}
-          @choose=${this._reorderStart}
-          @unchoose=${this._reorderEnd}
+          @choose=${this._dragStart}
+          @unchoose=${this._dragEnd}
         >
           <ha-list-selectable
             wrap-focus
@@ -674,10 +720,20 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
                         "ui.panel.lovelace.cards.todo-list.no_unchecked_items"
                       )}
                     </p>`
-                  : nothing
+                  : this._reordering
+                    ? html`<div class="header" role="separator">
+                          <h2>
+                            ${this._i18n.localize(
+                              "ui.panel.lovelace.cards.todo-list.reorder_items"
+                            )}
+                          </h2>
+                          ${this._renderMenu(this._config, unavailable)}
+                        </div>
+                        ${this._renderItems(reorderableItems ?? [], unavailable)}`
+                    : nothing
             }
             ${
-              uncheckedItems.length
+              !this._reordering && uncheckedItems.length
                 ? html`
                     ${
                       !this._config.hide_section_headers
@@ -687,7 +743,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
                                 "ui.panel.lovelace.cards.todo-list.unchecked_items"
                               )}
                             </h2>
-                            ${this._renderMenu(unavailable)}
+                            ${this._renderMenu(this._config, unavailable)}
                           </div>`
                         : nothing
                     }
@@ -696,7 +752,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
                 : nothing
             }
             ${
-              itemsWithoutStatus.length
+              !this._reordering && itemsWithoutStatus.length
                 ? html`
                     <div>
                       ${
@@ -712,7 +768,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
                         </h2>
                         ${
                           !uncheckedItems.length
-                            ? this._renderMenu(unavailable)
+                            ? this._renderMenu(this._config, unavailable)
                             : nothing
                         }
                       </div>
@@ -780,11 +836,16 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     `;
   }
 
-  private _renderMenu(unavailable: boolean) {
-    if (
-      !this._config?.delete_duplicates ||
-      !this._todoListSupportsFeature(TodoListEntityFeature.DELETE_TODO_ITEM)
-    ) {
+  private _renderMenu(config: TodoListCardConfig, unavailable: boolean) {
+    const showReorder =
+      !config.hold_to_reorder &&
+      (!config.display_order || config.display_order === TodoSortMode.NONE) &&
+      this._todoListSupportsFeature(TodoListEntityFeature.MOVE_TODO_ITEM);
+    const showDeleteDuplicates =
+      Boolean(config.delete_duplicates) &&
+      !this._reordering &&
+      this._todoListSupportsFeature(TodoListEntityFeature.DELETE_TODO_ITEM);
+    if (!showReorder && !showDeleteDuplicates) {
       return nothing;
     }
     return html`<ha-dropdown
@@ -796,20 +857,39 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
         .path=${mdiDotsVertical}
         .label=${this._i18n.localize("ui.common.menu")}
       ></ha-icon-button>
-      <ha-dropdown-item
-        value="delete_duplicates"
-        variant="danger"
-        .disabled=${
-          unavailable ||
-          !this._getDuplicateItems(this._items, this._i18n.locale.language)
-            .length
-        }
-      >
-        ${this._i18n.localize(
-          "ui.panel.lovelace.cards.todo-list.delete_duplicates"
-        )}
-        <ha-svg-icon slot="icon" .path=${mdiContentDuplicate}> </ha-svg-icon>
-      </ha-dropdown-item>
+      ${
+        showReorder
+          ? html`<ha-dropdown-item value="reorder">
+              ${this._i18n.localize(
+                this._reordering
+                  ? "ui.panel.lovelace.cards.todo-list.exit_reorder_items"
+                  : "ui.panel.lovelace.cards.todo-list.reorder_items"
+              )}
+              <ha-svg-icon slot="icon" .path=${mdiSort}> </ha-svg-icon>
+            </ha-dropdown-item>`
+          : nothing
+      }
+      ${
+        showDeleteDuplicates
+          ? html`<ha-dropdown-item
+              value="delete_duplicates"
+              variant="danger"
+              .disabled=${
+                unavailable ||
+                !this._getDuplicateItems(
+                  this._items,
+                  this._i18n.locale.language
+                ).length
+              }
+            >
+              ${this._i18n.localize(
+                "ui.panel.lovelace.cards.todo-list.delete_duplicates"
+              )}
+              <ha-svg-icon slot="icon" .path=${mdiContentDuplicate}>
+              </ha-svg-icon>
+            </ha-dropdown-item>`
+          : nothing
+      }
     </ha-dropdown>`;
   }
 
@@ -870,6 +950,8 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
             !this._todoListSupportsFeature(
               TodoListEntityFeature.UPDATE_TODO_ITEM
             );
+          const showReorder =
+            item.status !== TodoItemStatus.Completed && this._reordering;
           const swipeable = this._swipeEnabled(unavailable);
           const due = this._getDueDate(item);
           const today =
@@ -891,7 +973,9 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
               class="editRow ${classMap({
                 draggable:
                   item.status !== TodoItemStatus.Completed &&
-                  this._canReorder(unavailable),
+                  (this._config!.hold_to_reorder
+                    ? this._canReorder(unavailable)
+                    : this._reordering),
                 completed: item.status === TodoItemStatus.Completed,
                 multiline: Boolean(item.description || item.due),
                 swipeable,
@@ -951,19 +1035,31 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
                 }
               </div>
               ${
-                showDelete
-                  ? html`<ha-icon-button
-                      .label=${this._i18n.localize(
-                        "ui.panel.lovelace.cards.todo-list.delete_item"
-                      )}
-                      class="deleteItemButton"
-                      .path=${mdiDelete}
-                      .itemId=${item.uid}
-                      slot="end"
-                      @click=${this._deleteItem}
-                    >
-                    </ha-icon-button>`
-                  : nothing
+                showReorder
+                  ? html`
+                      <ha-svg-icon
+                        .title=${this._i18n.localize(
+                          "ui.panel.lovelace.cards.todo-list.drag_and_drop"
+                        )}
+                        class="reorderButton handle"
+                        .path=${mdiDragHorizontalVariant}
+                        slot="end"
+                      >
+                      </ha-svg-icon>
+                    `
+                  : showDelete
+                    ? html`<ha-icon-button
+                        .label=${this._i18n.localize(
+                          "ui.panel.lovelace.cards.todo-list.delete_item"
+                        )}
+                        class="deleteItemButton"
+                        .path=${mdiDelete}
+                        .itemId=${item.uid}
+                        slot="end"
+                        @click=${this._deleteItem}
+                      >
+                      </ha-icon-button>`
+                    : nothing
               }
             </ha-list-item-option>
           `;
@@ -1181,9 +1277,16 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   }
 
   private _handlePrimaryMenuSelect(ev: HaDropdownSelectEvent) {
-    if (ev.detail?.item?.value === "delete_duplicates") {
+    if (ev.detail?.item?.value === "reorder") {
+      this._toggleReorder();
+    } else if (ev.detail?.item?.value === "delete_duplicates") {
       this._deleteDuplicateItems();
     }
+  }
+
+  private _toggleReorder() {
+    this._reordering = !this._reordering;
+    this._resetSwipe();
   }
 
   private _getDuplicateItems = memoizeOne(
@@ -1221,6 +1324,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
       Boolean(this._config?.swipe_actions) &&
       !unavailable &&
       !this._reordering &&
+      !this._dragging &&
       this._todoListSupportsFeature(TodoListEntityFeature.UPDATE_TODO_ITEM)
     );
   }
@@ -1263,7 +1367,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   }
 
   private _swipeMove(ev: PointerEvent): void {
-    if (this._reordering) {
+    if (this._dragging) {
       return;
     }
     const swipe = this._swipe;
@@ -1372,7 +1476,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   private _resetSwipe(): void {
     const swipe = this._swipe;
     this._swipe = undefined;
-    this._moveAnimation.disabled = this._reordering;
+    this._moveAnimation.disabled = this._dragging || this._reordering;
     if (!swipe) {
       return;
     }
@@ -1462,21 +1566,21 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     );
   }
 
-  private _reorderStart(): void {
+  private _dragStart(): void {
     this._resetSwipe();
-    this._reordering = true;
+    this._dragging = true;
     this._moveAnimation.disabled = true;
     this._suppressNextTap = true;
   }
 
-  private _reorderEnd(): void {
-    if (!this._reordering) {
+  private _dragEnd(): void {
+    if (!this._dragging) {
       return;
     }
-    this._reordering = false;
+    this._dragging = false;
     // Sortable already animated the move; do not replay it on the Lit update.
     window.setTimeout(() => {
-      this._moveAnimation.disabled = false;
+      this._moveAnimation.disabled = this._reordering;
       this._suppressNextTap = false;
     }, 0);
   }
@@ -1749,7 +1853,14 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
       color: var(--secondary-text-color);
     }
 
-    .draggable {
+    .handle {
+      cursor: move; /* fallback if grab cursor is unsupported */
+      cursor: grab;
+      height: 24px;
+      padding: 0 4px;
+    }
+
+    .hold-to-reorder .draggable {
       cursor: grab;
       user-select: none;
       -webkit-touch-callout: none;
