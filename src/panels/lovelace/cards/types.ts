@@ -689,6 +689,7 @@ export interface TodoListCardConfig extends LovelaceCardConfig {
   swipe_actions?: boolean;
   delete_duplicates?: boolean;
   hold_to_reorder?: boolean;
+  move_on_status_change?: boolean;
   sort?: string;
   due_date_period?: {
     calendar?: { period: string; offset?: number };

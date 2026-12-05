@@ -91,6 +91,7 @@ import {
   createItem,
   deleteItems,
   findDuplicateTodoItems,
+  getStatusChangeMove,
   getTodoSwipeAction,
   moveItem,
   subscribeItems,
@@ -1192,14 +1193,12 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     if (!item) {
       return;
     }
-    await updateItem(this._api.callService, this._entityId!, {
-      uid: item.uid,
-      summary: item.summary,
-      status:
-        item.status === TodoItemStatus.NeedsAction
-          ? TodoItemStatus.Completed
-          : TodoItemStatus.NeedsAction,
-    });
+    await this._setItemStatus(
+      item,
+      item.status === TodoItemStatus.NeedsAction
+        ? TodoItemStatus.Completed
+        : TodoItemStatus.NeedsAction
+    );
     if (focusedIndex !== undefined && list) {
       await this.updateComplete;
       await list.updateComplete;
@@ -1547,14 +1546,42 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
       return;
     }
     this._movedItemId = item.uid;
-    this._items = this._items!.map((itm) =>
-      itm.uid === item.uid ? { ...itm, status } : itm
-    );
-    updateItem(this._api.callService, this._entityId!, {
+    this._setItemStatus(item, status, true);
+  }
+
+  private async _setItemStatus(
+    item: TodoItem,
+    status: TodoItemStatus,
+    optimistic = false
+  ): Promise<void> {
+    const move =
+      this._config?.move_on_status_change && this._canReorder(false)
+        ? getStatusChangeMove(this._items!, item.uid, status)
+        : undefined;
+    // Optimistic change, so the list rearranges without waiting for the backend
+    if (move) {
+      const items = this._items!.filter((itm) => itm.uid !== item.uid);
+      items.splice(move.index, 0, { ...item, status });
+      this._items = items;
+    } else if (optimistic) {
+      this._items = this._items!.map((itm) =>
+        itm.uid === item.uid ? { ...itm, status } : itm
+      );
+    }
+    const update = updateItem(this._api.callService, this._entityId!, {
       uid: item.uid,
       summary: item.summary,
       status,
     });
+    if (move) {
+      await moveItem(
+        this._api.callWS,
+        this._entityId!,
+        item.uid,
+        move.previousUid
+      );
+    }
+    await update;
   }
 
   private _canReorder(unavailable: boolean): boolean {

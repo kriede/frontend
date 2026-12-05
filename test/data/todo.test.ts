@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TodoItem, TodoItemStatus } from "../../src/data/todo";
 import {
   findDuplicateTodoItems,
+  getStatusChangeMove,
   getTodoSwipeAction,
 } from "../../src/data/todo";
 
@@ -66,5 +67,46 @@ describe("getTodoSwipeAction", () => {
 
   it("reactivates completed items swiped toward the end", () => {
     expect(getTodoSwipeAction(COMPLETED, "end", false)).toBe("uncomplete");
+  });
+});
+
+describe("getStatusChangeMove", () => {
+  const items = [
+    item("a", "A"),
+    item("b", "B"),
+    item("c", "C", COMPLETED),
+    item("d", "D", COMPLETED),
+  ];
+
+  it("moves a completed item to the top of the completed items", () => {
+    expect(getStatusChangeMove(items, "a", COMPLETED)).toEqual({
+      index: 1,
+      previousUid: "b",
+    });
+  });
+
+  it("moves a reactivated item to the bottom of the active items", () => {
+    expect(getStatusChangeMove(items, "d", ACTIVE)).toEqual({
+      index: 2,
+      previousUid: "b",
+    });
+  });
+
+  it("moves to the first position when there is no previous item", () => {
+    const list = [item("a", "A", COMPLETED), item("b", "B")];
+    expect(getStatusChangeMove(list, "b", COMPLETED)).toEqual({
+      index: 0,
+      previousUid: undefined,
+    });
+  });
+
+  it("does not move an item that is already in place", () => {
+    expect(getStatusChangeMove(items, "b", COMPLETED)).toBeUndefined();
+    expect(getStatusChangeMove(items, "c", ACTIVE)).toBeUndefined();
+  });
+
+  it("does not move without other items of the new status", () => {
+    const list = [item("a", "A"), item("b", "B")];
+    expect(getStatusChangeMove(list, "a", COMPLETED)).toBeUndefined();
   });
 });

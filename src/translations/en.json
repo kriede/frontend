@@ -11973,6 +11973,8 @@
               "delete_duplicates_helper": "Adds a menu option to delete items with the same name. Active items are kept.",
               "hold_to_reorder": "Hold to reorder",
               "hold_to_reorder_helper": "Hold an item for a second, then drag it to its new position. When off, items are reordered via the menu.",
+              "move_on_status_change": "Move completed items to the top",
+              "move_on_status_change_helper": "Completed items move to the top of the completed items, reactivated items to the bottom of the active items. Only for manually ordered lists.",
               "actions": {
                 "edit": "Default (edit item)",
                 "toggle": "Toggle item"

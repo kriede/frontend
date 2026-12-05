@@ -225,3 +225,40 @@ export const getTodoSwipeAction = (
   }
   return canDelete ? "delete" : undefined;
 };
+
+/**
+ * Where an item moves when its status changes in a manually ordered list:
+ * a completed item becomes the first completed item, a reactivated item the
+ * last active item. `index` is the position among the other items and
+ * `previousUid` the item to place it after (undefined for the first
+ * position). Returns undefined when the item does not need to move.
+ */
+export const getStatusChangeMove = (
+  items: readonly TodoItem[],
+  uid: string,
+  status: TodoItemStatus
+): { index: number; previousUid: string | undefined } | undefined => {
+  const currentIndex = items.findIndex((item) => item.uid === uid);
+  if (currentIndex === -1) {
+    return undefined;
+  }
+  const others = items.filter((item) => item.uid !== uid);
+  let index = -1;
+  if (status === TodoItemStatus.Completed) {
+    index = others.findIndex(
+      (item) => item.status === TodoItemStatus.Completed
+    );
+  } else {
+    for (let i = others.length - 1; i >= 0; i--) {
+      if (others[i].status === TodoItemStatus.NeedsAction) {
+        index = i + 1;
+        break;
+      }
+    }
+  }
+  // Without other items of that status, its position does not matter
+  if (index === -1 || index === currentIndex) {
+    return undefined;
+  }
+  return { index, previousUid: index ? others[index - 1].uid : undefined };
+};
