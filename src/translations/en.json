@@ -11969,6 +11969,8 @@
               "item_tap_action": "Item tap behavior",
               "swipe_actions": "Swipe actions",
               "swipe_actions_helper": "Swipe an active item to complete it. Swipe a completed item toward the start to delete it, or toward the end to reactivate it.",
+              "delete_duplicates": "Delete duplicate items",
+              "delete_duplicates_helper": "Adds a menu option to delete items with the same name. Active items are kept.",
               "actions": {
                 "edit": "Default (edit item)",
                 "toggle": "Toggle item"

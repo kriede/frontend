@@ -782,6 +782,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
 
   private _renderMenu(unavailable: boolean) {
     if (
+      !this._config?.delete_duplicates ||
       !this._todoListSupportsFeature(TodoListEntityFeature.DELETE_TODO_ITEM)
     ) {
       return nothing;
