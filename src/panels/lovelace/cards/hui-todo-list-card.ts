@@ -170,6 +170,10 @@ const SWIPE_RELEASE_DURATION = 150;
 // Items glide to their new position when others are added, removed or moved
 const ITEM_MOVE_DURATION = 250;
 
+// Clicks need more time to travel the full arc rather than only the swipe's
+// remaining path after release.
+const ITEM_TOGGLE_DURATION = 340;
+
 // Swipes continue from their release position. Toggles follow a cubic curve
 // with horizontal tangents at both ends. Other items keep the straight glide.
 const CURVED_MOVE_STEPS = 24;
@@ -987,16 +991,21 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
           const due = this._getDueDate(item);
           const today =
             due && !item.due!.includes("T") && isSameDay(new Date(), due);
+          const isMovedItem = item.uid === this._movedItemId;
           return html`
             <ha-list-item-option
               ${animate({
                 id: item.uid,
                 // Glide over from the other section when an action changed the
                 // status; the library keeps such an item above the others
-                inId: item.uid === this._movedItemId ? item.uid : undefined,
+                inId: isMovedItem ? item.uid : undefined,
                 skipInitial: true,
                 in: fadeIn,
                 onFrames: this._movedItemFrames,
+                keyframeOptions:
+                  isMovedItem && this._movedItemOffset === undefined
+                    ? { duration: ITEM_TOGGLE_DURATION }
+                    : undefined,
                 disabled: !this._config!.swipe_actions || this._reducedMotion,
               })}
               appearance="line"
@@ -2033,6 +2042,13 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     .draggable.sortable-chosen:not(.sortable-drag) {
       box-shadow: 0 0 0 2px var(--primary-color);
       border-radius: var(--ha-border-radius-sm);
+    }
+
+    /* With the forced fallback the held row itself is the ghost; keep the
+       chosen look instead of ha-sortable's dimmed, tinted placeholder. */
+    .hold-to-reorder .draggable.sortable-ghost {
+      background: transparent;
+      opacity: 1;
     }
 
     .deleteItemButton {
