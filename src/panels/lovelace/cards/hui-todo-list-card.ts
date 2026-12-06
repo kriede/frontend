@@ -1700,6 +1700,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     this._dragging = true;
     this._moveAnimation.disabled = true;
     this._suppressNextTap = true;
+    this._clearTextSelection();
   }
 
   private _dragEnd(): void {
@@ -1707,11 +1708,18 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
       return;
     }
     this._dragging = false;
+    this._clearTextSelection();
     // Sortable already animated the move; do not replay it on the Lit update.
     window.setTimeout(() => {
       this._moveAnimation.disabled = this._reordering;
       this._suppressNextTap = false;
+      // iOS Safari may select text across the moved rows after the drop.
+      this._clearTextSelection();
     }, 0);
+  }
+
+  private _clearTextSelection(): void {
+    window.getSelection()?.removeAllRanges();
   }
 
   private async _itemMoved(ev: HASSDomEvent<HASSDomEvents["item-moved"]>) {
@@ -2004,7 +2012,12 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
 
     .hold-to-reorder .draggable {
       cursor: grab;
+    }
+
+    .hold-to-reorder .draggable,
+    .hold-to-reorder .draggable .column {
       user-select: none;
+      -webkit-user-select: none;
       -webkit-touch-callout: none;
     }
 
