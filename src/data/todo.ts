@@ -204,6 +204,23 @@ export const findDuplicateTodoItems = (
 
 export type TodoSwipeAction = "complete" | "uncomplete" | "delete";
 
+export const TODO_SWIPE_MAX_TRIGGER_DISTANCE = 200;
+
+export const getTodoToggleAnimationPosition = (
+  progress: number,
+  itemWidth: number,
+  startY: number
+): { x: number; y: number } => {
+  const excursion = Math.min(itemWidth / 2, TODO_SWIPE_MAX_TRIGGER_DISTANCE);
+  const remaining = 1 - progress;
+  // Cubic controls share the endpoints' heights; their x is 4/3 of the
+  // excursion so the curve reaches that excursion halfway through.
+  return {
+    x: 4 * excursion * progress * remaining,
+    y: startY * remaining * remaining * (1 + 2 * progress),
+  };
+};
+
 /**
  * Resolve the action for a swipe gesture on a to-do item.
  *

@@ -86,6 +86,7 @@ import {
 import { UNAVAILABLE, UNKNOWN } from "../../../data/entity/entity";
 import type { TodoItem, TodoSwipeAction } from "../../../data/todo";
 import {
+  TODO_SWIPE_MAX_TRIGGER_DISTANCE,
   TodoItemStatus,
   TodoListEntityFeature,
   TodoSortMode,
@@ -94,6 +95,7 @@ import {
   findDuplicateTodoItems,
   getStatusChangeMove,
   getTodoSwipeAction,
+  getTodoToggleAnimationPosition,
   moveItem,
   subscribeItems,
   updateItem,
@@ -123,7 +125,6 @@ export const ITEM_TAP_ACTION_TOGGLE = "toggle";
 
 const SWIPE_START_THRESHOLD = 10;
 const SWIPE_MIN_TRIGGER_DISTANCE = 72;
-const SWIPE_MAX_TRIGGER_DISTANCE = 200;
 const SWIPE_TRIGGER_RATIO = 0.3;
 // Touches starting this close to the screen edge are left to the system/app
 // gestures (sidebar swipe-in, back navigation)
@@ -169,26 +170,32 @@ const SWIPE_RELEASE_DURATION = 150;
 // Items glide to their new position when others are added, removed or moved
 const ITEM_MOVE_DURATION = 250;
 
-// An item moving to the other section gets a z-index from the library; let it
-// travel from where the swipe released it along a quadratic Bézier curve whose
-// control point sits below the start, so it leaves vertically and arrives
-// horizontally. Other items keep the library's straight glide.
+// Swipes continue from their release position. Toggles follow a cubic curve
+// with horizontal tangents at both ends. Other items keep the straight glide.
 const CURVED_MOVE_STEPS = 24;
 const curvedMoveFrames = (
-  { frames, animatingProperties }: Animate,
-  startX: number
+  { frames, animatingProperties, element }: Animate,
+  startX?: number
 ) => {
   if (!frames?.some((frame) => frame.zIndex !== undefined)) {
     return frames;
   }
   const { transform: _transform, ...base } = frames[0];
   const startY = Number(animatingProperties?.top ?? 0);
+  const itemWidth = element.clientWidth;
   return Array.from({ length: CURVED_MOVE_STEPS + 1 }, (_, i) => {
     const t = i / CURVED_MOVE_STEPS;
+    const position =
+      startX === undefined
+        ? getTodoToggleAnimationPosition(t, itemWidth, startY)
+        : {
+            x: startX * (1 - t * t),
+            y: startY * (1 - t) * (1 - t),
+          };
     return {
       ...base,
       opacity: 1,
-      transform: `translate(${startX * (1 - t * t)}px, ${startY * (1 - t) * (1 - t)}px)`,
+      transform: `translate(${position.x}px, ${position.y}px)`,
     };
   });
 };
@@ -319,8 +326,8 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   // re-created; the library fails for re-created items that did not move
   private _movedItemId?: string;
 
-  // Horizontal offset at which the swipe released the moved item
-  private _movedItemOffset = 0;
+  // Undefined for toggles; otherwise the horizontal swipe release offset.
+  private _movedItemOffset?: number;
 
   // Status changes that still wait for their move; item updates are held back
   private _pendingMoves = new Map<string, number>();
@@ -984,7 +991,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
             <ha-list-item-option
               ${animate({
                 id: item.uid,
-                // Glide over from the other section when a swipe changed the
+                // Glide over from the other section when an action changed the
                 // status; the library keeps such an item above the others
                 inId: item.uid === this._movedItemId ? item.uid : undefined,
                 skipInitial: true,
@@ -1221,11 +1228,14 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     if (!item) {
       return;
     }
+    this._movedItemId = item.uid;
+    this._movedItemOffset = undefined;
     await this._setItemStatus(
       item,
       item.status === TodoItemStatus.NeedsAction
         ? TodoItemStatus.Completed
-        : TodoItemStatus.NeedsAction
+        : TodoItemStatus.NeedsAction,
+      Boolean(this._config?.swipe_actions)
     );
     if (focusedIndex !== undefined && list) {
       await this.updateComplete;
@@ -1529,7 +1539,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
 
   private _swipeTriggerDistance(swipe: TodoSwipeState): number {
     return Math.min(
-      SWIPE_MAX_TRIGGER_DISTANCE,
+      TODO_SWIPE_MAX_TRIGGER_DISTANCE,
       Math.max(
         SWIPE_MIN_TRIGGER_DISTANCE,
         swipe.item.clientWidth * SWIPE_TRIGGER_RATIO

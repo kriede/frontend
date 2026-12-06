@@ -4,6 +4,7 @@ import {
   findDuplicateTodoItems,
   getStatusChangeMove,
   getTodoSwipeAction,
+  getTodoToggleAnimationPosition,
 } from "../../src/data/todo";
 
 const ACTIVE = "needs_action" as TodoItemStatus;
@@ -14,6 +15,45 @@ const item = (
   summary: string,
   status: TodoItemStatus | null = ACTIVE
 ): TodoItem => ({ uid, summary, status });
+
+describe("getTodoToggleAnimationPosition", () => {
+  it.each([-300, 300])(
+    "starts without a horizontal jump and ends at the destination (%i)",
+    (startY) => {
+      expect(getTodoToggleAnimationPosition(0, 360, startY)).toEqual({
+        x: 0,
+        y: startY,
+      });
+      const destination = getTodoToggleAnimationPosition(1, 360, startY);
+      expect(destination.x).toBe(0);
+      expect(destination.y).toBeCloseTo(0);
+      expect(getTodoToggleAnimationPosition(0.5, 360, startY)).toEqual({
+        x: 180,
+        y: startY / 2,
+      });
+    }
+  );
+
+  it("caps the actual curve excursion at 200px, including on wide items", () => {
+    for (const width of [240, 400, 1200]) {
+      const positions = Array.from({ length: 101 }, (_, i) =>
+        getTodoToggleAnimationPosition(i / 100, width, 300)
+      );
+      expect(Math.max(...positions.map(({ x }) => x))).toBe(
+        Math.min(width / 2, 200)
+      );
+      expect(positions.every(({ x }) => x >= 0 && x <= 200)).toBe(true);
+    }
+  });
+
+  it("leaves and arrives horizontally", () => {
+    const epsilon = 0.00001;
+    const departure = getTodoToggleAnimationPosition(epsilon, 360, 300);
+    const arrival = getTodoToggleAnimationPosition(1 - epsilon, 360, 300);
+    expect(Math.abs((departure.y - 300) / departure.x)).toBeLessThan(0.0001);
+    expect(Math.abs(arrival.y / arrival.x)).toBeLessThan(0.0001);
+  });
+});
 
 describe("findDuplicateTodoItems", () => {
   it("returns nothing when all summaries are unique", () => {
