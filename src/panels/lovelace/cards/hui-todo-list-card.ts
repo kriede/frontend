@@ -315,6 +315,11 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   // Horizontal offset at which the swipe released the moved item
   private _movedItemOffset = 0;
 
+  // Status changes that still wait for their move; item updates are held back
+  private _pendingMoves = 0;
+
+  private _deferredItems?: TodoItem[];
+
   private _movedItemFrames = (animation: Animate) =>
     curvedMoveFrames(animation, this._movedItemOffset);
 
@@ -1079,6 +1084,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
       this._unsubItems.then((unsub) => unsub());
       this._unsubItems = undefined;
     }
+    this._deferredItems = undefined;
     if (!this._connection || !this._entityId) {
       return;
     }
@@ -1089,7 +1095,11 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
       this._connection,
       this._entityId,
       (update) => {
-        this._items = update.items;
+        if (this._pendingMoves) {
+          this._deferredItems = update.items;
+        } else {
+          this._items = update.items;
+        }
       }
     );
   }
@@ -1573,15 +1583,27 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
       summary: item.summary,
       status,
     });
-    if (move) {
+    if (!move) {
+      await update;
+      return;
+    }
+    // Hold back the intermediate state between the update and the move
+    this._pendingMoves++;
+    try {
       await moveItem(
         this._api.callWS,
         this._entityId!,
         item.uid,
         move.previousUid
       );
+      await update;
+    } finally {
+      this._pendingMoves--;
+      if (!this._pendingMoves && this._deferredItems) {
+        this._items = this._deferredItems;
+        this._deferredItems = undefined;
+      }
     }
-    await update;
   }
 
   private _canReorder(unavailable: boolean): boolean {
