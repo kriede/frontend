@@ -169,9 +169,6 @@ class PanelTodo extends LitElement {
         type: "todo-list",
         entity: entityId,
         swipe_actions: true,
-        delete_duplicates: true,
-        hold_to_reorder: true,
-        move_on_status_change: true,
       }) as LovelaceCardConfig
   );
 

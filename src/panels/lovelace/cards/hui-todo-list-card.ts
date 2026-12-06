@@ -79,6 +79,7 @@ import {
   entitiesContext,
   formattersContext,
   internationalizationContext,
+  reducedMotionContext,
   statesContext,
   uiContext,
 } from "../../../data/context";
@@ -97,7 +98,10 @@ import {
   subscribeItems,
   updateItem,
 } from "../../../data/todo";
-import { showConfirmationDialog } from "../../../dialogs/generic/show-dialog-box";
+import {
+  showAlertDialog,
+  showConfirmationDialog,
+} from "../../../dialogs/generic/show-dialog-box";
 import type { Themes } from "../../../data/ws-themes";
 import type {
   HomeAssistant,
@@ -126,7 +130,7 @@ const SWIPE_TRIGGER_RATIO = 0.3;
 const SWIPE_EDGE_ZONE = 24;
 const REORDER_HOLD_DURATION = 1000;
 
-const REORDER_OPTIONS: HaSortableOptions & { supportPointer: boolean } = {
+const REORDER_OPTIONS: HaSortableOptions = {
   delay: REORDER_HOLD_DURATION,
   delayOnTouchOnly: false,
   touchStartThreshold: SWIPE_START_THRESHOLD,
@@ -164,7 +168,6 @@ const SWIPE_RELEASE_DURATION = 150;
 
 // Items glide to their new position when others are added, removed or moved
 const ITEM_MOVE_DURATION = 250;
-const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)");
 
 // An item moving to the other section gets a z-index from the library; let it
 // travel from where the swipe released it along a quadratic Bézier curve whose
@@ -272,11 +275,15 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   @consume({ context: apiContext, subscribe: true })
   private _api!: HomeAssistantApi;
 
+  @state()
+  @consume({ context: reducedMotionContext, subscribe: true })
+  private _reducedMotion = false;
+
   @state() private _items?: TodoItem[];
 
   @state() private _reordering = false;
 
-  // An item is being dragged after holding it (hold_to_reorder)
+  // An item is being dragged after holding it
   private _dragging = false;
 
   @query("ha-input", true) private _input!: HaInput;
@@ -316,7 +323,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   private _movedItemOffset = 0;
 
   // Status changes that still wait for their move; item updates are held back
-  private _pendingMoves = 0;
+  private _pendingMoves = new Map<string, number>();
 
   private _deferredItems?: TodoItem[];
 
@@ -395,6 +402,25 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     return items;
   }
 
+  private _getUncheckedAndItemsWithoutStatus = memoizeOne(
+    (
+      items?: TodoItem[],
+      sort?: string | undefined,
+      due_date_period?: TodoDueDatePeriod,
+      _memoTime?: number
+    ): TodoItem[] =>
+      items
+        ? this._sortItems(
+            this._filterItems(
+              items,
+              [null, TodoItemStatus.NeedsAction],
+              due_date_period
+            ),
+            sort
+          )
+        : []
+  );
+
   private _getCheckedItems = memoizeOne(
     (
       items?: TodoItem[],
@@ -426,25 +452,6 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
             this._filterItems(
               items,
               [TodoItemStatus.NeedsAction],
-              due_date_period
-            ),
-            sort
-          )
-        : []
-  );
-
-  private _getUncheckedAndItemsWithoutStatus = memoizeOne(
-    (
-      items?: TodoItem[],
-      sort?: string | undefined,
-      due_date_period?: TodoDueDatePeriod,
-      _memoTime?: number
-    ): TodoItem[] =>
-      items
-        ? this._sortItems(
-            this._filterItems(
-              items,
-              [null, TodoItemStatus.NeedsAction],
               due_date_period
             ),
             sort
@@ -562,6 +569,22 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   }
 
   public willUpdate(changedProperties: PropertyValues): void {
+    if (this._reordering && this._config?.swipe_actions) {
+      this._reordering = false;
+      this._resetSwipe();
+    }
+    if (changedProperties.has("_config")) {
+      const oldConfig = changedProperties.get("_config") as
+        TodoListCardConfig | undefined;
+      if (
+        Boolean(oldConfig?.swipe_actions) !==
+        Boolean(this._config?.swipe_actions)
+      ) {
+        this._dragging = false;
+        this._suppressNextTap = false;
+        this._resetSwipe();
+      }
+    }
     if (!this.hasUpdated) {
       if (!this._entityId) {
         this._entityId = this.getEntityId();
@@ -580,11 +603,6 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   protected updated(changedProps: PropertyValues): void {
     super.updated(changedProps);
     this._movedItemId = undefined;
-    // The sortable keeps the options it was created with; leaving the menu
-    // reorder mode after switching to hold_to_reorder recreates it
-    if (this._reordering && this._config?.hold_to_reorder) {
-      this._reordering = false;
-    }
     if (!this._config || !this._themes) {
       return;
     }
@@ -657,7 +675,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
         )
       : undefined;
 
-    const holdToReorder = Boolean(this._config.hold_to_reorder);
+    const holdToReorder = Boolean(this._config.swipe_actions);
 
     return html`
       <ha-card
@@ -706,8 +724,8 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
           }
           .options=${holdToReorder ? REORDER_OPTIONS : undefined}
           @item-moved=${this._itemMoved}
-          @choose=${this._dragStart}
-          @unchoose=${this._dragEnd}
+          @item-chosen=${this._dragStart}
+          @item-unchosen=${this._dragEnd}
         >
           <ha-list-selectable
             wrap-focus
@@ -844,11 +862,11 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
 
   private _renderMenu(config: TodoListCardConfig, unavailable: boolean) {
     const showReorder =
-      !config.hold_to_reorder &&
+      !config.swipe_actions &&
       (!config.display_order || config.display_order === TodoSortMode.NONE) &&
       this._todoListSupportsFeature(TodoListEntityFeature.MOVE_TODO_ITEM);
     const showDeleteDuplicates =
-      Boolean(config.delete_duplicates) &&
+      Boolean(config.swipe_actions) &&
       !this._reordering &&
       this._todoListSupportsFeature(TodoListEntityFeature.DELETE_TODO_ITEM);
     if (!showReorder && !showDeleteDuplicates) {
@@ -972,14 +990,14 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
                 skipInitial: true,
                 in: fadeIn,
                 onFrames: this._movedItemFrames,
-                disabled: REDUCED_MOTION.matches,
+                disabled: !this._config!.swipe_actions || this._reducedMotion,
               })}
               appearance="line"
               .value=${item.uid}
               class="editRow ${classMap({
                 draggable:
                   item.status !== TodoItemStatus.Completed &&
-                  (this._config!.hold_to_reorder
+                  (this._config!.swipe_actions
                     ? this._canReorder(unavailable)
                     : this._reordering),
                 completed: item.status === TodoItemStatus.Completed,
@@ -1091,17 +1109,17 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     if (!(this._entityId in this._states)) {
       return;
     }
-    this._unsubItems = subscribeItems(
-      this._connection,
-      this._entityId,
-      (update) => {
-        if (this._pendingMoves) {
-          this._deferredItems = update.items;
-        } else {
-          this._items = update.items;
-        }
+    const entityId = this._entityId;
+    this._unsubItems = subscribeItems(this._connection, entityId, (update) => {
+      if (this._entityId !== entityId) {
+        return;
       }
-    );
+      if (this._pendingMoves.has(entityId)) {
+        this._deferredItems = update.items;
+      } else {
+        this._items = update.items;
+      }
+    });
   }
 
   private _getItem(itemId: string) {
@@ -1304,6 +1322,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   );
 
   private _deleteDuplicateItems() {
+    const entityId = this._entityId!;
     const uids = this._getDuplicateItems(
       this._items,
       this._i18n.locale.language
@@ -1322,8 +1341,12 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
       dismissText: this._i18n.localize("ui.common.cancel"),
       confirmText: this._i18n.localize("ui.common.delete"),
       destructive: true,
-      confirm: () => {
-        deleteItems(this._api.callService, this._entityId!, uids);
+      confirm: async () => {
+        try {
+          await deleteItems(this._api.callService, entityId, uids);
+        } catch (err: unknown) {
+          this._showActionError(err);
+        }
       },
     });
   }
@@ -1537,15 +1560,29 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     );
   }
 
-  private _performSwipeAction(itemId: string, action: TodoSwipeAction) {
+  private async _performSwipeAction(
+    itemId: string,
+    action: TodoSwipeAction
+  ): Promise<void> {
     const item = this._getItem(itemId);
     if (!item) {
       return;
     }
     // Optimistic change, so the list rearranges without waiting for the backend
     if (action === "delete") {
-      this._items = this._items!.filter((itm) => itm.uid !== item.uid);
-      deleteItems(this._api.callService, this._entityId!, [item.uid]);
+      const previousItems = this._items;
+      const optimisticItems = this._items!.filter(
+        (itm) => itm.uid !== item.uid
+      );
+      this._items = optimisticItems;
+      try {
+        await deleteItems(this._api.callService, this._entityId!, [item.uid]);
+      } catch (err: unknown) {
+        if (this._items === optimisticItems) {
+          this._items = previousItems;
+        }
+        this._showActionError(err);
+      }
       return;
     }
     const status =
@@ -1556,7 +1593,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
       return;
     }
     this._movedItemId = item.uid;
-    this._setItemStatus(item, status, true);
+    await this._setItemStatus(item, status, true);
   }
 
   private async _setItemStatus(
@@ -1564,10 +1601,12 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     status: TodoItemStatus,
     optimistic = false
   ): Promise<void> {
+    const entityId = this._entityId!;
     const move =
-      this._config?.move_on_status_change && this._canReorder(false)
+      this._config?.swipe_actions && this._canReorder(false)
         ? getStatusChangeMove(this._items!, item.uid, status)
         : undefined;
+    const previousItems = this._items;
     // Optimistic change, so the list rearranges without waiting for the backend
     if (move) {
       const items = this._items!.filter((itm) => itm.uid !== item.uid);
@@ -1578,32 +1617,63 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
         itm.uid === item.uid ? { ...itm, status } : itm
       );
     }
-    const update = updateItem(this._api.callService, this._entityId!, {
-      uid: item.uid,
-      summary: item.summary,
-      status,
-    });
-    if (!move) {
-      await update;
-      return;
-    }
-    // Hold back the intermediate state between the update and the move
-    this._pendingMoves++;
-    try {
-      await moveItem(
-        this._api.callWS,
-        this._entityId!,
-        item.uid,
-        move.previousUid
+    const optimisticItems = this._items;
+    if (move) {
+      // Hold back the intermediate state between the update and the move
+      this._pendingMoves.set(
+        entityId,
+        (this._pendingMoves.get(entityId) ?? 0) + 1
       );
-      await update;
+    }
+    try {
+      await updateItem(this._api.callService, entityId, {
+        uid: item.uid,
+        summary: item.summary,
+        status,
+      });
+      if (move) {
+        await moveItem(this._api.callWS, entityId, item.uid, move.previousUid);
+      }
+    } catch (err: unknown) {
+      if (this._items === optimisticItems) {
+        this._items = previousItems;
+      }
+      this._showActionError(err);
     } finally {
-      this._pendingMoves--;
-      if (!this._pendingMoves && this._deferredItems) {
+      if (move) {
+        const pending = this._pendingMoves.get(entityId)! - 1;
+        if (pending) {
+          this._pendingMoves.set(entityId, pending);
+        } else {
+          this._pendingMoves.delete(entityId);
+        }
+      }
+      if (
+        this._entityId === entityId &&
+        !this._pendingMoves.has(entityId) &&
+        this._deferredItems
+      ) {
         this._items = this._deferredItems;
         this._deferredItems = undefined;
       }
     }
+  }
+
+  private _showActionError(err: unknown): void {
+    showAlertDialog(this, {
+      title: this._i18n.localize(
+        "ui.panel.lovelace.cards.todo-list.action_error"
+      ),
+      text:
+        typeof err === "object" &&
+        err !== null &&
+        "message" in err &&
+        typeof err.message === "string"
+          ? err.message
+          : err
+            ? String(err)
+            : this._i18n.localize("ui.common.unknown_error"),
+    });
   }
 
   private _canReorder(unavailable: boolean): boolean {
@@ -1637,7 +1707,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
   private async _itemMoved(ev: HASSDomEvent<HASSDomEvents["item-moved"]>) {
     ev.stopPropagation();
     const { oldIndex, newIndex } = ev.detail;
-    this._moveItem(oldIndex, newIndex);
+    await this._moveItem(oldIndex, newIndex);
   }
 
   private _findFirstItem(
@@ -1675,6 +1745,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     )?.value;
 
     // Optimistic change
+    const previousItems = [...this._items!];
     const itemIndex = this._items!.findIndex((itm) => itm.uid === itemId);
     const item = this._items!.splice(itemIndex, 1)[0];
 
@@ -1686,7 +1757,15 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
     }
     this._items = [...this._items!];
 
-    await moveItem(this._api.callWS, this._entityId!, itemId, prevItemId);
+    const optimisticItems = this._items;
+    try {
+      await moveItem(this._api.callWS, this._entityId!, itemId, prevItemId);
+    } catch (err: unknown) {
+      if (this._items === optimisticItems) {
+        this._items = previousItems;
+      }
+      this._showActionError(err);
+    }
   }
 
   static styles = css`

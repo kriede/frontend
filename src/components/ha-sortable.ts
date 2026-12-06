@@ -22,17 +22,30 @@ declare global {
     };
     "drag-start": undefined;
     "drag-end": undefined;
+    "item-chosen": undefined;
+    "item-unchosen": undefined;
   }
 }
 
 export type HaSortableOptions = Omit<
   SortableInstance.SortableOptions,
-  "onStart" | "onChoose" | "onEnd" | "onUpdate" | "onAdd" | "onRemove"
->;
+  | "onStart"
+  | "onChoose"
+  | "onUnchoose"
+  | "onEnd"
+  | "onUpdate"
+  | "onAdd"
+  | "onRemove"
+> & {
+  /** SortableJS supports this option, but its upstream types omit it. */
+  supportPointer?: boolean;
+};
 
 @customElement("ha-sortable")
 export class HaSortable extends LitElement {
   private _sortable?: SortableInstance;
+
+  private _sortableGeneration = 0;
 
   @property({ type: Boolean })
   public disabled = false;
@@ -66,10 +79,13 @@ export class HaSortable extends LitElement {
   public rollback = true;
 
   protected updated(changedProperties: PropertyValues<this>) {
-    if (changedProperties.has("disabled")) {
-      if (this.disabled) {
-        this._destroySortable();
-      } else {
+    if (
+      changedProperties.has("disabled") ||
+      changedProperties.has("options") ||
+      changedProperties.has("handleSelector")
+    ) {
+      this._destroySortable();
+      if (!this.disabled) {
         this._createSortable();
       }
     }
@@ -133,8 +149,16 @@ export class HaSortable extends LitElement {
 
     if (!container) return;
 
+    const generation = ++this._sortableGeneration;
     // eslint-disable-next-line @typescript-eslint/naming-convention
     const Sortable = (await import("../resources/sortable")).default;
+    if (
+      generation !== this._sortableGeneration ||
+      this.disabled ||
+      this._shouldBeDestroy
+    ) {
+      return;
+    }
 
     const options: SortableInstance.Options = {
       scroll: true,
@@ -144,6 +168,7 @@ export class HaSortable extends LitElement {
       animation: 150,
       ...this.options,
       onChoose: this._handleChoose,
+      onUnchoose: this._handleUnchoose,
       onStart: this._handleStart,
       onEnd: this._handleEnd,
       onUpdate: this._handleUpdate,
@@ -203,12 +228,18 @@ export class HaSortable extends LitElement {
   };
 
   private _handleChoose = (evt: SortableEvent) => {
+    fireEvent(this, "item-chosen");
     if (!this.rollback) return;
     (evt.item as any).placeholder = document.createComment("sort-placeholder");
     evt.item.after((evt.item as any).placeholder);
   };
 
+  private _handleUnchoose = () => {
+    fireEvent(this, "item-unchosen");
+  };
+
   private _destroySortable() {
+    this._sortableGeneration++;
     if (!this._sortable) return;
     this._sortable.destroy();
     this._sortable = undefined;
