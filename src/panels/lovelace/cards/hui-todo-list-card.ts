@@ -789,7 +789,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
             ${
               !this._reordering && itemsWithoutStatus.length
                 ? html`
-                    <div>
+                    <div ${this._animateSection("no-status-header")}>
                       ${
                         uncheckedItems.length
                           ? html`<div class="divider" role="separator"></div>`
@@ -815,7 +815,7 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
             ${
               !this._config.hide_completed && checkedItems.length
                 ? html`
-                    <div>
+                    <div ${this._animateSection("checked-header")}>
                       <div class="divider" role="separator"></div>
                       ${
                         !this._config.hide_section_headers
@@ -970,6 +970,16 @@ export class HuiTodoListCard extends LitElement implements LovelaceCard {
         ? new Date(item.due)
         : endOfDay(new Date(`${item.due}T00:00:00`))
       : undefined;
+  }
+
+  // Section headers glide along with the items around them
+  private _animateSection(id: string) {
+    return animate({
+      id,
+      skipInitial: true,
+      in: fadeIn,
+      disabled: !this._config!.swipe_actions || this._reducedMotion,
+    });
   }
 
   private _renderItems(items: TodoItem[], unavailable = false) {
